@@ -1,3 +1,4 @@
+from cache import Cache
 from memory import Memory
 
 RAM_START = 0x00000
@@ -20,8 +21,9 @@ def get_region(address: int) -> str:
 
 
 class Bus:
-    def __init__(self, memory: Memory | None = None):
+    def __init__(self, memory: Memory | None = None, cache: Cache | None = None):
         self.memory = memory if memory is not None else Memory()
+        self.cache = cache
         self.address = 0
         self.data = 0
         self.control = None
@@ -48,6 +50,8 @@ class Bus:
         self._validate_address(address)
         if address in self.devices:
             value = self.devices[address].read() & 0xFFFFFFFF
+        elif self.cache is not None and get_region(address) == "RAM":
+            value = self.cache.read(address)
         else:
             value = self.memory.read_word(address)
         self.address = address
@@ -59,6 +63,8 @@ class Bus:
         self._validate_address(address)
         if address in self.devices:
             self.devices[address].write(value & 0xFFFFFFFF)
+        elif self.cache is not None and get_region(address) == "RAM":
+            self.cache.write(address, value)
         else:
             self.memory.write_word(address, value)
         self.address = address

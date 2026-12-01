@@ -2,7 +2,7 @@ import unittest
 
 from bus import IO_START, Bus
 from cpu import INTERRUPT_HANDLER, MRET, CPU
-from devices import TIMER_ADDRESS, Timer
+from devices import KEYBOARD_ADDRESS, TIMER_ADDRESS, Keyboard, Timer
 from encoder import addi
 
 
@@ -34,6 +34,31 @@ class TimerTest(unittest.TestCase):
     def test_device_outside_io_region(self):
         with self.assertRaises(ValueError):
             self.bus.attach(IO_START - 4, self.timer)
+
+
+class KeyboardTest(unittest.TestCase):
+    def setUp(self):
+        self.bus = Bus()
+        self.keyboard = Keyboard(self.bus)
+        self.bus.attach(KEYBOARD_ADDRESS, self.keyboard)
+
+    def test_key_requests_interrupt(self):
+        self.keyboard.press("a")
+        self.assertTrue(self.bus.interrupt)
+        self.assertEqual(self.bus.read(KEYBOARD_ADDRESS), ord("a"))
+        self.assertEqual(self.bus.read(KEYBOARD_ADDRESS), 0)
+
+    def test_keys_are_read_in_order(self):
+        for key in "ok":
+            self.keyboard.press(key)
+        self.assertEqual(self.bus.read(KEYBOARD_ADDRESS), ord("o"))
+        self.assertEqual(self.bus.read(KEYBOARD_ADDRESS), ord("k"))
+
+    def test_enter_and_invalid_keys(self):
+        self.keyboard.press("\r")
+        self.keyboard.press("ç")
+        self.keyboard.press("")
+        self.assertEqual(self.keyboard.keys, [10])
 
 
 class InterruptTest(unittest.TestCase):

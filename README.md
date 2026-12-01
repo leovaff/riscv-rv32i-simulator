@@ -1,7 +1,7 @@
 # Simulador RISC-V RV32I
 
 Projeto da disciplina de Organização de Computadores (Universidade Católica de Santos).
-Simulador de um computador com CPU RV32I de ciclo único, memória RAM/VRAM, barramento e saída de vídeo no terminal.
+Simulador de um computador com CPU RV32I de ciclo único, memória RAM/VRAM, cache, barramento, teclado e saída de vídeo no terminal ou numa janela.
 
 Grupo 13: instrução especial **ORN**.
 
@@ -11,6 +11,12 @@ Precisa de Python 3.10 ou mais novo. Não usa nenhuma biblioteca externa.
 
 ```
 python main.py
+```
+
+Para abrir a interface gráfica:
+
+```
+python gui.py
 ```
 
 Para rodar os testes:
@@ -29,12 +35,14 @@ python -m unittest -v
 | `immediate.py` | Gerador de imediatos (Imm Gen) |
 | `control.py` | Unidade de controle e controle da ULA |
 | `memory.py` | Memória principal de `0xA0000` bytes, palavras de 32 bits em little-endian |
+| `cache.py` | Cache de mapeamento direto para a RAM |
 | `bus.py` | Barramento (linhas de endereço, dados, controle e interrupção) e mapa de memória |
-| `devices.py` | Timer mapeado na região de E/S |
+| `devices.py` | Timer e teclado mapeados na região de E/S |
 | `computer.py` | Junta CPU, barramento, memória e timer e mostra a VRAM no terminal a cada N instruções |
 | `encoder.py` | Funções que geram o código de máquina de cada instrução (`addi(1, 0, 5)`, `orn(3, 1, 2)`, ...) |
-| `program.py` | Programa de teste em RISC-V |
+| `program.py` | Programa de teste e programa do teclado em RISC-V |
 | `main.py` | Carrega o programa de teste e executa |
+| `gui.py` | Interface gráfica com tkinter |
 | `tests/` | Testes unitários |
 
 ## CPU
@@ -107,6 +115,22 @@ Acessos à área reservada são bloqueados pelo barramento. Endereços precisam 
 
 Dispositivos são conectados ao barramento em um endereço da região de E/S (`Bus.attach`). Quando a CPU lê ou escreve nesse endereço, o barramento repassa o acesso para o dispositivo em vez da memória.
 
+| Endereço | Dispositivo |
+|---|---|
+| `0x9FC00` | Timer |
+| `0x9FC04` | Teclado |
+
+### Cache
+
+Entre o barramento e a RAM tem uma cache de mapeamento direto com 16 linhas de 4 palavras (16 bytes cada linha). O endereço é dividido em:
+
+| tag | índice (4 bits) | palavra (2 bits) | byte (2 bits) |
+|---|---|---|---|
+
+Na leitura, se a linha do índice for válida e tiver a mesma tag é um acerto. Se não for, é uma falta: o bloco inteiro de 4 palavras é trazido da memória para a linha. A escrita é *write-through*: sempre vai para a memória e, se o bloco estiver na cache, a linha também é atualizada.
+
+Só a RAM passa pela cache. A VRAM e a E/S não, senão a tela e os dispositivos poderiam ler um valor velho. No fim da execução o `main.py` mostra quantos acertos e faltas aconteceram.
+
 ## Interrupções
 
 O ciclo segue a figura 7 do enunciado: buscar instrução, executar e, se as interrupções estiverem habilitadas, verificar se há interrupção pendente.
@@ -124,9 +148,21 @@ O tratador termina com `MRET` (`0x30200073`), que volta para o endereço guardad
 
 O timer fica no endereço `0x9FC00` (início da região de E/S). O programa escreve nesse endereço com `SW` quantas instruções devem passar entre uma interrupção e outra. A cada instrução o timer conta um ciclo e, ao chegar no intervalo, liga a linha de interrupção do barramento. Com o valor 0 ele fica desligado.
 
+### Teclado (interrupção de E/S)
+
+O teclado fica no endereço `0x9FC04`. Quando uma tecla é pressionada ela entra numa fila e o teclado liga a linha de interrupção. Um `LW` nesse endereço devolve o código ASCII da próxima tecla e tira ela da fila, ou 0 se a fila estiver vazia. Só aceita caracteres ASCII imprimíveis e Enter.
+
+O programa do teclado (`load_keyboard_program`) escreve "Digite no teclado:" na VRAM e fica parado num laço (`BEQ x0, x0, 0`) esperando interrupções. O tratador lê as teclas até a fila esvaziar e escreve cada uma na VRAM, na posição guardada em `0x30C`. Como só temos `SW`, o tratador lê a palavra da VRAM, desloca o caractere para o byte certo com `SLL` e junta com `OR` antes de escrever de volta.
+
 ## Saída de vídeo (E/S programada)
 
 O programa escreve caracteres ASCII na VRAM usando `SW`. A cada `N` instruções executadas (`VRAM_INTERVAL` no `main.py`, padrão 20), o `Computer` lê a VRAM pelo barramento e mostra o texto no terminal até encontrar um byte zero. Caracteres não imprimíveis aparecem como `?`.
+
+## Interface gráfica
+
+O `gui.py` abre uma janela com a VRAM numa tela preta, os 32 registradores, o PC, o número de instruções e os acertos e faltas da cache. Os botões carregam o programa de teste ou o do teclado, executam direto ou uma instrução por vez (Passo).
+
+Com o programa do teclado rodando, o que for digitado na janela vai para o dispositivo de teclado e aparece na tela pelo tratador de interrupção.
 
 ## Programa de teste
 
@@ -154,6 +190,7 @@ Instruções executadas: 120
 Soma de 1 a 10 (MEM[0x300]) = 55
 ORN 0x000000F0, 0xFFFFFF00 = 0x000000FF
 Interrupções tratadas (MEM[0x304]) = 4
+Cache: 105 acertos e 33 faltas
 ```
 
 São 96 instruções do programa principal mais 4 interrupções de 6 instruções cada.
@@ -164,5 +201,5 @@ A execução termina quando o PC aponta para uma palavra zerada (fim do programa
 
 - Só acessos de palavra (LW/SW) alinhados em 4 bytes.
 - Sem LUI, AUIPC, JAL, JALR, ECALL e EBREAK (não fazem parte do que foi pedido).
-- Um único tratador de interrupção, sem identificar a causa.
-- Sem cache.
+- Um único tratador de interrupção, sem identificar a causa. Cada programa carrega o seu tratador.
+- A cache é uma só para instruções e dados, e de mapeamento direto (sem associatividade).

@@ -4,7 +4,8 @@ from bus import VRAM_START
 from computer import Computer
 from encoder import addi, slli, sw
 from devices import TIMER_ADDRESS
-from program import INTERRUPT_COUNT_ADDRESS, MESSAGE_OK, SUM_ADDRESS, TIMER_INTERVAL, load_test_program
+from program import (INTERRUPT_COUNT_ADDRESS, MESSAGE_OK, PROMPT, SUM_ADDRESS, TIMER_INTERVAL,
+                     load_keyboard_program, load_test_program)
 
 
 class ComputerTest(unittest.TestCase):
@@ -69,6 +70,23 @@ class ComputerTest(unittest.TestCase):
         computer.run(output=lambda line: None)
         self.assertEqual(computer.timer.interval, TIMER_INTERVAL)
         self.assertEqual(computer.bus.read(TIMER_ADDRESS), TIMER_INTERVAL)
+
+    def test_cache_is_used_by_the_program(self):
+        computer = Computer(vram_interval=1000)
+        load_test_program(computer)
+        computer.run(output=lambda line: None)
+        self.assertGreater(computer.cache.hits, computer.cache.misses)
+
+    def test_keyboard_program(self):
+        computer = Computer(vram_interval=1000)
+        load_keyboard_program(computer)
+        computer.run(max_steps=50, output=lambda line: None)
+        self.assertEqual(computer.read_vram(), PROMPT)
+        for key in "RISC-V\r":
+            computer.keyboard.press(key)
+        computer.run(max_steps=200, output=lambda line: None)
+        self.assertEqual(computer.read_vram(), PROMPT + "RISC-V\n")
+        self.assertTrue(computer.cpu.interrupts_enabled)
 
 
 if __name__ == "__main__":
